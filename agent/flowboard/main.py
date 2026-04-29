@@ -1,10 +1,14 @@
 import asyncio
 import hmac
 import logging
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Header, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from flowboard.config import WS_HOST
 from flowboard.db import get_session, init_db
@@ -126,3 +130,18 @@ async def ext_callback(
 
     matched = flow_client.resolve_callback(payload)
     return {"ok": matched}
+
+
+# ── Serve built frontend when FLOWBOARD_SERVE_FRONTEND=1 (Replit / prod) ─────
+# Must be registered last so the catch-all does not shadow API routes.
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+if os.getenv("FLOWBOARD_SERVE_FRONTEND") == "1" and _FRONTEND_DIST.is_dir():
+    app.mount("/assets", StaticFiles(directory=_FRONTEND_DIST / "assets"), name="frontend-assets")
+
+    @app.get("/{full_path:path}")
+    async def _spa_fallback(full_path: str):
+        """Serve index.html for any non-API path (SPA client-side routing)."""
+        file = _FRONTEND_DIST / full_path
+        if file.is_file():
+            return FileResponse(file)
+        return FileResponse(_FRONTEND_DIST / "index.html")
